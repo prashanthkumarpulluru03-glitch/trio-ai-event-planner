@@ -1,0 +1,6 @@
+{
+  "name": "TRIO – The Agentic Event Planner",
+  "description": "Mobile-first multi-agent AI event planner where Mastermind, Workhorse, and Devil's Advocate collaborate, validate budgets in INR, detect schedule overlaps, and verify event plans.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
