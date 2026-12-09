@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import { ThinkingLevel, Type, type Schema } from '@google/genai';
-import { generateStructuredJson } from './geminiClient.ts';
+import { generateStructuredJson, type StructuredJsonOptions } from './geminiClient.ts';
+
+export type StructuredJsonRunner = <T>(options: StructuredJsonOptions) => Promise<T>;
+
+export interface AgentOrchestratorDeps {
+  generateJson?: StructuredJsonRunner;
+}
 import type {
   AgentActivityEntry,
   AgentCardStatus,
@@ -204,7 +210,10 @@ const DEVILS_ADVOCATE_SCHEMA: Schema = {
  * Input: Event details
  * Output: Task breakdown, assumptions, workstreams, and structured instructions for Workhorse
  */
-async function runMastermindAgent(input: EventInput): Promise<MastermindOutput> {
+async function runMastermindAgent(
+  input: EventInput,
+  generateJson: StructuredJsonRunner = generateStructuredJson
+): Promise<MastermindOutput> {
   const systemInstruction = `You are AGENT 01 — MASTERMIND, an elite event planning strategist specializing in Indian events (college fests, workshops, birthdays, community gatherings) priced realistically in INR.
 Your job:
 1. Analyze the user's event type, date, total INR budget, guest count, and optional notes.
@@ -223,7 +232,7 @@ ${input.additionalNotes?.trim() ? `- Additional Notes: ${input.additionalNotes.t
 
 Produce the structured task breakdown and instructions JSON for Agent 02 (Workhorse).`;
 
-  return generateStructuredJson<MastermindOutput>({
+  return generateJson<MastermindOutput>({
     systemInstruction,
     prompt,
     schema: MASTERMIND_SCHEMA,
@@ -244,7 +253,8 @@ async function runWorkhorseAgent(
     previousPlan: WorkhorseOutput;
     corrections: string[];
     programmaticIssues: AuditIssue[];
-  }
+  },
+  generateJson: StructuredJsonRunner = generateStructuredJson
 ): Promise<WorkhorseOutput> {
   const targetMaxSpend = Math.floor(input.totalBudgetInr * 0.93);
   const systemInstruction = `You are AGENT 02 — WORKHORSE, a precision event execution planner.
@@ -290,7 +300,7 @@ Verify your INR totals and every HH:MM boundary before responding.`;
 Create the initial execution plan (Round 0) based on Mastermind's JSON instructions.`;
   }
 
-  return generateStructuredJson<WorkhorseOutput>({
+  return generateJson<WorkhorseOutput>({
     systemInstruction,
     prompt,
     schema: WORKHORSE_SCHEMA,
@@ -308,7 +318,8 @@ async function runDevilsAdvocateAgent(
   mastermind: MastermindOutput,
   workhorse: WorkhorseOutput,
   programmaticReport: ProgrammaticValidationReport,
-  round: number
+  round: number,
+  generateJson: StructuredJsonRunner = generateStructuredJson
 ): Promise<DevilsAdvocateOutput> {
   const systemInstruction = `You are AGENT 03 — DEVIL'S ADVOCATE, an independent, skeptical event quality auditor.
 You inspect Workhorse's ACTUAL output alongside the independent deterministic JavaScript validation report.
@@ -368,7 +379,7 @@ ${JSON.stringify(workhorse, null, 2)}
 
 Return the structured audit JSON with approved, risk_level, summary, issues, corrections, and strengths.`;
 
-  return generateStructuredJson<DevilsAdvocateOutput>({
+  return generateJson<DevilsAdvocateOutput>({
     systemInstruction,
     prompt,
     schema: DEVILS_ADVOCATE_SCHEMA,
@@ -426,8 +437,10 @@ function mergeIssues(
 
 export async function orchestrateEventPlan(
   input: EventInput,
-  emit: (event: StreamEvent) => void
+  emit: (event: StreamEvent) => void,
+  deps?: AgentOrchestratorDeps
 ): Promise<EventPlanResult> {
+  const generateJson = deps?.generateJson ?? generateStructuredJson;
   const MAX_REVISION_ROUNDS = 2;
   const activityLog: AgentActivityEntry[] = [];
   const revisionHistory: RevisionRoundRecord[] = [];
@@ -458,7 +471,7 @@ export async function orchestrateEventPlan(
   });
 
   const mmStart = Date.now();
-  const mastermind = await runMastermindAgent(input);
+  const mastermind = await runMastermindAgent(input, generateJson);
   const mmDuration = Date.now() - mmStart;
 
   emit({ type: 'mastermind_output', output: mastermind });
@@ -502,7 +515,7 @@ export async function orchestrateEventPlan(
         message: 'Creating chronological schedule, INR budget & preparation checklist...',
         round,
       });
-      currentWorkhorse = await runWorkhorseAgent(input, mastermind);
+      currentWorkhorse = await runWorkhorseAgent(input, mastermind, undefined, generateJson);
     } else {
       const correctionDirectives = [
         ...(currentAuditor.corrections || []),
@@ -515,12 +528,17 @@ export async function orchestrateEventPlan(
         message: `Revision Round ${round}/${MAX_REVISION_ROUNDS}: regenerating from ${correctionDirectives.length} correction(s)...`,
         round,
       });
-      currentWorkhorse = await runWorkhorseAgent(input, mastermind, {
-        round,
-        previousPlan: currentWorkhorse,
-        corrections: correctionDirectives,
-        programmaticIssues: [...currentValidation.criticalErrors, ...currentValidation.warnings],
-      });
+      currentWorkhorse = await runWorkhorseAgent(
+        input,
+        mastermind,
+        {
+          round,
+          previousPlan: currentWorkhorse,
+          corrections: correctionDirectives,
+          programmaticIssues: [...currentValidation.criticalErrors, ...currentValidation.warnings],
+        },
+        generateJson
+      );
     }
     const whDuration = Date.now() - whStart;
 
@@ -599,7 +617,14 @@ export async function orchestrateEventPlan(
     });
 
     const daStart = Date.now();
-    currentAuditor = await runDevilsAdvocateAgent(input, mastermind, currentWorkhorse, currentValidation, round);
+    currentAuditor = await runDevilsAdvocateAgent(
+      input,
+      mastermind,
+      currentWorkhorse,
+      currentValidation,
+      round,
+      generateJson
+    );
     const daDuration = Date.now() - daStart;
     currentMerged = mergeIssues(currentValidation, currentAuditor);
 

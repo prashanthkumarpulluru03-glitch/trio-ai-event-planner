@@ -14,7 +14,12 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-async function createServer() {
+export interface ApiAppDeps {
+  orchestrate?: typeof orchestrateEventPlan;
+}
+
+export function createApiApp(deps?: ApiAppDeps) {
+  const orchestrate = deps?.orchestrate ?? orchestrateEventPlan;
   const app = express();
   app.use(express.json({ limit: '2mb' }));
 
@@ -78,7 +83,7 @@ async function createServer() {
     };
 
     try {
-      await orchestrateEventPlan(cleanInput, emit);
+      await orchestrate(cleanInput, emit);
     } catch (err) {
       const message = formatGeminiError(err);
       emit({ type: 'error', message });
@@ -88,6 +93,12 @@ async function createServer() {
       }
     }
   });
+
+  return app;
+}
+
+async function createServer() {
+  const app = createApiApp();
 
   // Mount Vite middleware in development or static dist/ in production
   if (!IS_PROD) {
@@ -115,7 +126,12 @@ async function createServer() {
   });
 }
 
-createServer().catch((err) => {
-  console.error('Failed to start TRIO server:', err);
-  process.exit(1);
-});
+const isDirectExecution =
+  typeof process.argv[1] === 'string' && path.resolve(process.argv[1]) === __filename;
+
+if (isDirectExecution) {
+  createServer().catch((err) => {
+    console.error('Failed to start TRIO server:', err);
+    process.exit(1);
+  });
+}
