@@ -21,7 +21,7 @@
         "./*"
       ]
     },
-    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "noEmit": true
   },
   "exclude": ["dist"]
